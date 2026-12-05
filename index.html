@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>SignalBot — график</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root { --bg:#131722; --fg:#d1d4dc; --muted:#787b86; --line:#2a2e39; --acc:#2962ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { padding:10px 12px 6px; }
+  h1 { font-size:17px; margin:0 0 4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .tag { font-size:12px; padding:2px 7px; border-radius:4px; font-weight:600; }
+  .long { background:#0f3d2e; color:#26a69a; } .short { background:#4a1c1f; color:#ef5350; }
+  #levels { color:var(--muted); font-size:12.5px; }
+  #levels b { color:var(--fg); font-weight:600; }
+  nav { display:flex; gap:6px; padding:4px 12px 8px; flex-wrap:wrap; }
+  nav button { background:transparent; color:var(--muted); border:1px solid var(--line); border-radius:6px; padding:5px 10px; font-size:13px; }
+  nav button.on { color:#fff; border-color:var(--acc); background:var(--acc); }
+  nav .sep { flex:1; }
+  #chart { height:62vh; min-height:300px; }
+  #rsi { height:18vh; min-height:110px; border-top:1px solid var(--line); }
+  #legend { position:absolute; left:12px; z-index:3; font-size:12px; color:var(--muted); pointer-events:none; }
+  #legend span { margin-right:10px; }
+  #msg { padding:20px; color:var(--muted); text-align:center; }
+  footer { color:var(--muted); font-size:11px; padding:6px 12px 14px; }
+  footer a { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="name">—</span><span id="side" class="tag" hidden></span><span id="tfl" style="color:var(--muted);font-size:13px"></span></h1>
+  <div id="levels"></div>
+</header>
+<nav id="tfs"></nav>
+<div style="position:relative">
+  <div id="legend"></div>
+  <div id="chart"></div>
+</div>
+<div id="rsi"></div>
+<div id="msg" hidden></div>
+<footer>
+  EMA20 <span style="color:#f7c548">━</span> EMA50 <span style="color:#42a5f5">━</span> EMA200 <span style="color:#ab47bc">━</span> ·
+  вход <span style="color:#2962ff">┅</span> стоп <span style="color:#ef5350">┅</span> тейки <span style="color:#26a69a">┅</span><br>
+  Графики: <a href="https://www.tradingview.com/lightweight-charts/" target="_blank">TradingView Lightweight Charts™</a>.
+  Данные: Binance / GeckoTerminal. Не финансовый совет.
+</footer>
+<script>
+(function () {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+  const q = new URLSearchParams(location.search);
+  const src = q.get("src") || "binance";
+  const sym = q.get("sym") || "BTCUSDT";
+  const pool = q.get("pool");
+  let tf = q.get("tf") || (src === "gt" ? "5m" : "4h");
+  const num = k => (q.get(k) !== null && q.get(k) !== "" ? parseFloat(q.get(k)) : null);
+  const L = { side: num("side"), lo: num("lo"), hi: num("hi"), sl: num("sl"), t1: num("t1"), t2: num("t2"), t3: num("t3") };
+  const TFS = src === "gt" ? ["1m", "5m", "15m", "1h", "4h"] : ["15m", "1h", "4h", "1d"];
+  const GT = { "1m": ["minute", 1], "5m": ["minute", 5], "15m": ["minute", 15], "1h": ["hour", 1], "4h": ["hour", 4], "1d": ["day", 1] };
+  const tzShift = -new Date().getTimezoneOffset() * 60;
+
+  const f = x => {
+    if (x === null || x === undefined || isNaN(x)) return "—";
+    const a = Math.abs(x);
+    return a >= 1000 ? x.toFixed(1) : a >= 10 ? x.toFixed(2) : a >= 1 ? x.toFixed(3) : a >= 0.01 ? x.toFixed(5) : x.toPrecision(4);
+  };
+  const pc = (x, e) => (x !== null && e ? ((x / e - 1) * 100).toFixed(1) + "%" : "");
+
+  document.getElementById("name").textContent = q.get("n") || sym;
+  if (L.side !== null) {
+    const s = document.getElementById("side");
+    s.hidden = false; s.textContent = L.side > 0 ? "LONG" : "SHORT"; s.className = "tag " + (L.side > 0 ? "long" : "short");
+    const e = (L.lo + L.hi) / 2;
+    document.getElementById("levels").innerHTML =
+      `Вход <b>${f(L.lo)}–${f(L.hi)}</b> · Стоп <b>${f(L.sl)}</b> (${pc(L.sl, e)}) · TP1 <b>${f(L.t1)}</b> · TP2 <b>${f(L.t2)}</b> · TP3 <b>${f(L.t3)}</b>`;
+  }
+
+  const opts = (h) => ({
+    height: h, layout: { background: { color: "#131722" }, textColor: "#d1d4dc" },
+    grid: { vertLines: { color: "#1e222d" }, horzLines: { color: "#1e222d" } },
+    rightPriceScale: { borderColor: "#2a2e39" }, timeScale: { borderColor: "#2a2e39", timeVisible: true, secondsVisible: false },
+    crosshair: { mode: 0 }, handleScroll: true, handleScale: true,
+  });
+  const box = document.getElementById("chart"), rbox = document.getElementById("rsi");
+  const chart = LightweightCharts.createChart(box, Object.assign(opts(box.clientHeight), { width: box.clientWidth }));
+  const rchart = LightweightCharts.createChart(rbox, Object.assign(opts(rbox.clientHeight), { width: rbox.clientWidth }));
+  const pf = { type: "price", precision: 8, minMove: 0.00000001 };
+  const candles = chart.addCandlestickSeries({ upColor: "#26a69a", downColor: "#ef5350", borderVisible: false,
+    wickUpColor: "#26a69a", wickDownColor: "#ef5350", priceFormat: pf });
+  const vol = chart.addHistogramSeries({ priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
+  chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  const mk = c => chart.addLineSeries({ color: c, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: pf });
+  const e20 = mk("#f7c548"), e50 = mk("#42a5f5"), e200 = mk("#ab47bc");
+  const rsiS = rchart.addLineSeries({ color: "#b39ddb", lineWidth: 1, priceLineVisible: false });
+  [70, 30].forEach(v => rsiS.createPriceLine({ price: v, color: "#555a66", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "" }));
+
+  const line = (price, color, title, style) => price !== null &&
+    candles.createPriceLine({ price, color, lineWidth: 2, lineStyle: style, axisLabelVisible: true, title });
+  if (L.side !== null) {
+    line(L.lo, "#2962ff", "вход", 2); line(L.hi, "#2962ff", "", 2);
+    line(L.sl, "#ef5350", "стоп", 2);
+    line(L.t1, "#26a69a", "TP1", 2); line(L.t2, "#26a69a", "TP2", 2); line(L.t3, "#26a69a", "TP3", 2);
+  }
+
+  // синхронизация шкалы времени графика и RSI
+  let syncing = false;
+  chart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (!syncing && r) { syncing = true; rchart.timeScale().setVisibleLogicalRange(r); syncing = false; } });
+  rchart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (!syncing && r) { syncing = true; chart.timeScale().setVisibleLogicalRange(r); syncing = false; } });
+  window.addEventListener("resize", () => {
+    chart.applyOptions({ width: box.clientWidth, height: box.clientHeight });
+    rchart.applyOptions({ width: rbox.clientWidth, height: rbox.clientHeight });
+  });
+
+  function ema(v, n) {
+    const out = []; const k = 2 / (n + 1); let e = null;
+    for (let i = 0; i < v.length; i++) {
+      if (e === null) { if (i + 1 < n) { out.push(null); continue; } e = v.slice(i + 1 - n, i + 1).reduce((a, b) => a + b, 0) / n; }
+      else e = v[i] * k + e * (1 - k);
+      out.push(e);
+    }
+    return out;
+  }
+  function rsi(c, n = 14) {
+    const out = new Array(c.length).fill(null);
+    if (c.length <= n) return out;
+    let g = 0, l = 0;
+    for (let i = 1; i <= n; i++) { const d = c[i] - c[i - 1]; g += Math.max(d, 0); l += Math.max(-d, 0); }
+    g /= n; l /= n; out[n] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    for (let i = n + 1; i < c.length; i++) {
+      const d = c[i] - c[i - 1];
+      g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n;
+      out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    }
+    return out;
+  }
+
+  async function fetchBars() {
+    if (src === "gt") {
+      const [unit, agg] = GT[tf];
+      const r = await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/${unit}?aggregate=${agg}&limit=500&currency=usd`);
+      if (!r.ok) throw new Error("GeckoTerminal: " + r.status);
+      const d = await r.json();
+      return (d.data.attributes.ohlcv_list || []).map(x => ({ t: x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })).sort((a, b) => a.t - b.t);
+    }
+    const hosts = ["https://data-api.binance.vision", "https://api.binance.com"];
+    let last;
+    for (const h of hosts) {
+      try {
+        const r = await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${tf}&limit=500`);
+        if (!r.ok) throw new Error("Binance: " + r.status);
+        const d = await r.json();
+        return d.map(k => ({ t: k[0] / 1000, o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
+      } catch (e) { last = e; }
+    }
+    throw last;
+  }
+
+  async function load() {
+    document.getElementById("tfl").textContent = tf;
+    document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
+    const msg = document.getElementById("msg");
+    try {
+      const bars = await fetchBars();
+      const t = bars.map(b => b.t + tzShift);
+      candles.setData(bars.map((b, i) => ({ time: t[i], open: b.o, high: b.h, low: b.l, close: b.c })));
+      vol.setData(bars.map((b, i) => ({ time: t[i], value: b.v, color: b.c >= b.o ? "rgba(38,166,154,.35)" : "rgba(239,83,80,.35)" })));
+      const c = bars.map(b => b.c);
+      const put = (s, arr) => s.setData(arr.map((v, i) => v === null ? null : { time: t[i], value: v }).filter(Boolean));
+      put(e20, ema(c, 20)); put(e50, ema(c, 50)); put(e200, ema(c, 200)); put(rsiS, rsi(c));
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 120), to: bars.length + 5 });
+      const lastBar = bars[bars.length - 1], r = rsi(c);
+      document.getElementById("legend").innerHTML =
+        `<span>Цена ${f(lastBar.c)}</span><span>RSI ${r[r.length - 1] ? r[r.length - 1].toFixed(0) : "—"}</span><span>${bars.length} свечей</span>`;
+      msg.hidden = true;
+    } catch (e) {
+      msg.hidden = false; msg.textContent = "Не удалось загрузить свечи: " + e.message;
+    }
+  }
+
+  const nav = document.getElementById("tfs");
+  TFS.forEach(x => { const b = document.createElement("button"); b.textContent = x; b.dataset.tf = x; b.onclick = () => { tf = x; load(); }; nav.appendChild(b); });
+  const sep = document.createElement("span"); sep.className = "sep"; nav.appendChild(sep);
+  const rb = document.createElement("button"); rb.textContent = "⟳"; rb.onclick = load; nav.appendChild(rb);
+  load();
+  setInterval(load, 60000);
+})();
+</script>
+</body>
+</html>
