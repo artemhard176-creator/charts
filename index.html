@@ -56,6 +56,7 @@
   const sym = q.get("sym") || "BTCUSDT";
   const pool = q.get("pool");
   let tf = q.get("tf") || (src === "gt" ? "5m" : "4h");
+  let tfChanged = false;
   const num = k => (q.get(k) !== null && q.get(k) !== "" ? parseFloat(q.get(k)) : null);
   const L = { side: num("side"), lo: num("lo"), hi: num("hi"), sl: num("sl"), t1: num("t1"), t2: num("t2"), t3: num("t3") };
   const TFS = src === "gt" ? ["1m", "5m", "15m", "1h", "4h"] : ["15m", "1h", "4h", "1d"];
@@ -108,10 +109,12 @@
     line(L.t1, "#26a69a", "TP1", 2); line(L.t2, "#26a69a", "TP2", 2); line(L.t3, "#26a69a", "TP3", 2);
   }
 
-  // синхронизация шкалы времени графика и RSI
-  let syncing = false;
-  chart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (!syncing && r) { syncing = true; rchart.timeScale().setVisibleLogicalRange(r); syncing = false; } });
-  rchart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (!syncing && r) { syncing = true; chart.timeScale().setVisibleLogicalRange(r); syncing = false; } });
+  // синхронизация шкалы времени графика и RSI (без «перетягивания»: меняем, только если диапазон отличается)
+  const same = (a, b) => a && b && Math.abs(a.from - b.from) < 0.01 && Math.abs(a.to - b.to) < 0.01;
+  const syncTo = (target, r) => { if (r && !same(target.timeScale().getVisibleLogicalRange(), r)) target.timeScale().setVisibleLogicalRange(r); };
+  chart.timeScale().subscribeVisibleLogicalRangeChange(r => syncTo(rchart, r));
+  rchart.timeScale().subscribeVisibleLogicalRangeChange(r => syncTo(chart, r));
+  let firstLoad = true;
   window.addEventListener("resize", () => {
     chart.applyOptions({ width: box.clientWidth, height: box.clientHeight });
     rchart.applyOptions({ width: rbox.clientWidth, height: rbox.clientHeight });
@@ -177,9 +180,11 @@
       const c = bars.map(b => b.c);
       const put = (s, arr) => s.setData(arr.map((v, i) => v === null ? { time: t[i] } : { time: t[i], value: v }));
       put(e20, ema(c, 20)); put(e50, ema(c, 50)); put(e200, ema(c, 200)); put(rsiS, rsi(c));
-      const range = { from: Math.max(0, bars.length - 120), to: bars.length + 5 };
-      chart.timeScale().setVisibleLogicalRange(range);
-      rchart.timeScale().setVisibleLogicalRange(range);
+      if (firstLoad || tfChanged) {          // масштаб задаём при открытии и смене таймфрейма, не при автообновлении
+        const range = { from: Math.max(0, bars.length - 120), to: bars.length + 5 };
+        requestAnimationFrame(() => { chart.timeScale().setVisibleLogicalRange(range); rchart.timeScale().setVisibleLogicalRange(range); });
+        firstLoad = false; tfChanged = false;
+      }
       const lastBar = bars[bars.length - 1], r = rsi(c);
       document.getElementById("legend").innerHTML =
         `<span>Цена ${f(lastBar.c)}</span><span>RSI ${r[r.length - 1] ? r[r.length - 1].toFixed(0) : "—"}</span><span>${bars.length} свечей</span>`;
@@ -190,7 +195,7 @@
   }
 
   const nav = document.getElementById("tfs");
-  TFS.forEach(x => { const b = document.createElement("button"); b.textContent = x; b.dataset.tf = x; b.onclick = () => { tf = x; load(); }; nav.appendChild(b); });
+  TFS.forEach(x => { const b = document.createElement("button"); b.textContent = x; b.dataset.tf = x; b.onclick = () => { tf = x; tfChanged = true; load(); }; nav.appendChild(b); });
   const sep = document.createElement("span"); sep.className = "sep"; nav.appendChild(sep);
   const rb = document.createElement("button"); rb.textContent = "⟳"; rb.onclick = load; nav.appendChild(rb);
   load();
