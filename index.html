@@ -94,7 +94,10 @@
   chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
   const mk = c => chart.addLineSeries({ color: c, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: pf });
   const e20 = mk("#f7c548"), e50 = mk("#42a5f5"), e200 = mk("#ab47bc");
-  const rsiS = rchart.addLineSeries({ color: "#b39ddb", lineWidth: 1, priceLineVisible: false });
+  const rsiS = rchart.addLineSeries({ color: "#b39ddb", lineWidth: 1, priceLineVisible: false,
+    priceFormat: { type: "price", precision: 0, minMove: 1 } });
+  rchart.priceScale("right").applyOptions({ minimumWidth: 90 });
+  chart.priceScale("right").applyOptions({ minimumWidth: 90 });
   [70, 30].forEach(v => rsiS.createPriceLine({ price: v, color: "#555a66", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "" }));
 
   const line = (price, color, title, style) => price !== null &&
@@ -165,12 +168,18 @@
     try {
       const bars = await fetchBars();
       const t = bars.map(b => b.t + tzShift);
+      const p0 = bars[bars.length - 1].c;
+      const dec = p0 >= 1000 ? 1 : p0 >= 10 ? 2 : p0 >= 1 ? 3 : Math.min(10, Math.ceil(-Math.log10(p0)) + 3);
+      const fmtP = { type: "price", precision: dec, minMove: Math.pow(10, -dec) };
+      [candles, e20, e50, e200].forEach(s => s.applyOptions({ priceFormat: fmtP }));
       candles.setData(bars.map((b, i) => ({ time: t[i], open: b.o, high: b.h, low: b.l, close: b.c })));
       vol.setData(bars.map((b, i) => ({ time: t[i], value: b.v, color: b.c >= b.o ? "rgba(38,166,154,.35)" : "rgba(239,83,80,.35)" })));
       const c = bars.map(b => b.c);
-      const put = (s, arr) => s.setData(arr.map((v, i) => v === null ? null : { time: t[i], value: v }).filter(Boolean));
+      const put = (s, arr) => s.setData(arr.map((v, i) => v === null ? { time: t[i] } : { time: t[i], value: v }));
       put(e20, ema(c, 20)); put(e50, ema(c, 50)); put(e200, ema(c, 200)); put(rsiS, rsi(c));
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 120), to: bars.length + 5 });
+      const range = { from: Math.max(0, bars.length - 120), to: bars.length + 5 };
+      chart.timeScale().setVisibleLogicalRange(range);
+      rchart.timeScale().setVisibleLogicalRange(range);
       const lastBar = bars[bars.length - 1], r = rsi(c);
       document.getElementById("legend").innerHTML =
         `<span>Цена ${f(lastBar.c)}</span><span>RSI ${r[r.length - 1] ? r[r.length - 1].toFixed(0) : "—"}</span><span>${bars.length} свечей</span>`;
